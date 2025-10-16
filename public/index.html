@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat General - Socket.IO</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .message-enter { animation: slideUp 0.3s ease-out; }
+        .typing-indicator span {
+            animation: blink 1.4s infinite;
+        }
+        .typing-indicator span:nth-child(2) { animation-delay: 0.2s; }
+        .typing-indicator span:nth-child(3) { animation-delay: 0.4s; }
+        @keyframes blink {
+            0%, 60%, 100% { opacity: 0.3; }
+            30% { opacity: 1; }
+        }
+        #messages::-webkit-scrollbar { width: 6px; }
+        #messages::-webkit-scrollbar-track { background: #1f2937; }
+        #messages::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 3px; }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 min-h-screen">
+    <div class="container mx-auto px-4 py-6 h-screen flex flex-col max-w-6xl">
+        
+        <!-- Header -->
+        <header class="bg-gray-800/50 backdrop-blur-lg rounded-t-2xl px-6 py-4 border-b border-gray-700">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-4">
+                    <div class="w-3 h-3 bg-green-500 rounded-full animate-pulse"></div>
+                    <div>
+                        <h1 class="text-xl font-bold text-white">Chat General</h1>
+                        <p class="text-sm text-gray-400" id="onlineUsers">0 usuarios online</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-3">
+                    <div class="hidden sm:flex items-center gap-2 bg-gray-700/50 px-4 py-2 rounded-full">
+                        <div class="w-2 h-2 bg-blue-500 rounded-full"></div>
+                        <span class="text-sm text-gray-300" id="userName">Usuario</span>
+                    </div>
+                    <button onclick="toggleSettings()" class="p-2 hover:bg-gray-700 rounded-full transition">
+                        <svg class="w-6 h-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z"></path>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Messages Container -->
+        <div class="flex-1 bg-gray-800/30 backdrop-blur-sm overflow-hidden flex">
+            <div class="flex-1 flex flex-col">
+                <div id="messages" class="flex-1 overflow-y-auto p-6 space-y-4">
+                    <!-- Los mensajes se insertarán aquí -->
+                </div>
+
+                <!-- Typing Indicator -->
+                <div id="typingIndicator" class="px-6 pb-2 hidden">
+                    <div class="flex items-center gap-2 text-sm text-gray-400">
+                        <span class="typing-indicator flex gap-1">
+                            <span class="w-2 h-2 bg-gray-400 rounded-full"></span>
+                            <span class="w-2 h-2 bg-gray-400 rounded-full"></span>
+                            <span class="w-2 h-2 bg-gray-400 rounded-full"></span>
+                        </span>
+                        <span id="typingText">Alguien está escribiendo...</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Input Area -->
+        <div class="bg-gray-800/50 backdrop-blur-lg rounded-b-2xl px-6 py-4 border-t border-gray-700">
+            <form id="messageForm" class="flex gap-3">
+                <input 
+                    type="text" 
+                    id="messageInput" 
+                    placeholder="Escribe un mensaje..." 
+                    class="flex-1 bg-gray-700/50 text-white px-5 py-3 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-gray-400 transition"
+                    autocomplete="off"
+                >
+                <button 
+                    type="submit" 
+                    class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-full font-medium transition flex items-center gap-2 active:scale-95">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path>
+                    </svg>
+                    <span class="hidden sm:inline">Enviar</span>
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Connection Modal -->
+    <div id="connectionModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50">
+        <div class="bg-gray-800 rounded-2xl p-8 max-w-md w-full mx-4 shadow-2xl">
+            <h2 class="text-2xl font-bold text-white mb-4">Únete al Chat</h2>
+            <input 
+                type="text" 
+                id="userNameInput" 
+                placeholder="Ingresa tu nombre" 
+                class="w-full bg-gray-700 text-white px-4 py-3 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-4"
+            >
+            <button 
+                onclick="connectToChat()" 
+                class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-lg font-medium transition active:scale-95">
+                Conectar
+            </button>
+        </div>
+    </div>
+
+    <script>
+        let socket = null;
+        let currentUser = '';
+        let typingTimeout = null;
+
+        function connectToChat() {
+            const userName = document.getElementById('userNameInput').value.trim();
+            if (!userName) {
+                alert('Por favor ingresa tu nombre');
+                return;
+            }
+
+            currentUser = userName;
+            document.getElementById('userName').textContent = userName;
+            document.getElementById('connectionModal').classList.add('hidden');
+
+            // Conectar a Socket.IO
+            socket = io('http://localhost:8080', {
+                auth: { token: userName },
+                reconnection: true
+            });
+
+            // Evento connect por defecto
+            socket.on('connect', () => {
+                addSystemMessage('Usuario conectado al chat');
+                //socket.emit('room:join', 'sala-general');
+            });
+
+            socket.on('usuario-desconectado', (data) => {
+                addSystemMessage(`${data.userId} se ha desconectado`);
+            });
+
+            socket.on('usuarios:online', (data) => {
+                document.getElementById('onlineUsers').textContent = `${data.count} usuarios online`;
+            });
+
+            socket.on('mensaje-general', (data) => {
+                addMessage(data.userId, data.message, data.userId === currentUser);
+            });
+
+            socket.on('usuario:escribiendo', (data) => {
+                if (data.userId !== currentUser) {
+                    showTypingIndicator(data.userId);
+                }
+            });
+
+            socket.on('usuario:no-escribiendo', () => {
+                hideTypingIndicator();
+            });
+
+            socket.on('usuario:nuevo', (data) => {
+                addSystemMessage(`${data.userId} se unió al chat`);
+            });
+
+            /* socket.on('room:user-left', (data) => {
+                addSystemMessage(`${data.userId} salió del chat`);
+            }); */
+        }
+
+        function addMessage(user, message, isOwn) {
+            const messagesDiv = document.getElementById('messages');
+            const messageEl = document.createElement('div');
+            messageEl.className = `message-enter flex ${isOwn ? 'justify-end' : 'justify-start'}`;
+            
+            messageEl.innerHTML = `
+                <div class="max-w-[70%] ${isOwn ? 'order-2' : 'order-1'}">
+                    <div class="flex items-center gap-2 mb-1 ${isOwn ? 'justify-end' : 'justify-start'}">
+                        <span class="text-xs font-semibold ${isOwn ? 'text-blue-400' : 'text-green-400'}">${user}</span>
+                        <span class="text-xs text-gray-500">${new Date().toLocaleTimeString('es', {hour: '2-digit', minute: '2-digit'})}</span>
+                    </div>
+                    <div class="${isOwn ? 'bg-blue-600' : 'bg-gray-700'} text-white px-4 py-3 rounded-2xl ${isOwn ? 'rounded-tr-sm' : 'rounded-tl-sm'} shadow-lg">
+                        <p class="text-sm break-words">${escapeHtml(message)}</p>
+                    </div>
+                </div>
+            `;
+            
+            messagesDiv.appendChild(messageEl);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function addSystemMessage(message) {
+            const messagesDiv = document.getElementById('messages');
+            const messageEl = document.createElement('div');
+            messageEl.className = 'flex justify-center my-2';
+            messageEl.innerHTML = `
+                <span class="text-xs text-gray-500 bg-gray-700/30 px-4 py-1 rounded-full">
+                    ${message}
+                </span>
+            `;
+            messagesDiv.appendChild(messageEl);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function showTypingIndicator(user) {
+            const indicator = document.getElementById('typingIndicator');
+            document.getElementById('typingText').textContent = `${user} está escribiendo...`;
+            indicator.classList.remove('hidden');
+        }
+
+        function hideTypingIndicator() {
+            document.getElementById('typingIndicator').classList.add('hidden');
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // Form submit
+        document.getElementById('messageForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const input = document.getElementById('messageInput');
+            const message = input.value.trim();
+            
+            if (message && socket) {
+                socket.emit('enviar-mje:general', {
+                    /* roomId: 'sala-general', */
+                    mensaje: message
+                });
+                input.value = '';
+                socket.emit('escribiendo:terminar', 'sala-general');
+            }
+        });
+
+        // Typing indicator
+        document.getElementById('messageInput').addEventListener('input', (e) => {
+            if (!socket) return;
+            
+            if (e.target.value.length > 0) {
+                socket.emit('escribiendo:inicio', 'sala-general');
+                clearTimeout(typingTimeout);
+                typingTimeout = setTimeout(() => {
+                    socket.emit('escribiendo:terminar', 'sala-general');
+                }, 1000);
+            } else {
+                socket.emit('escribiendo:terminar', 'sala-general');
+            }
+        });
+
+        function toggleSettings() {
+            alert('Configuración (próximamente)');
+        }
+
+        // Enter en el modal
+        document.getElementById('userNameInput').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') connectToChat();
+        });
+    </script>
+</body>
+</html>
